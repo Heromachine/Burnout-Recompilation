@@ -1,6 +1,6 @@
 # Burnout Recompilation
 
-**Version 0.1.0**: an early, incomplete release, for Windows only.
+**Version 0.1.1**: an early, incomplete release, for Windows only.
 
 A launcher that turns **your own copy** of the original Xbox game *Burnout* (Criterion Games /
 Acclaim, 2002) into a native Windows build. It uses a fork of
@@ -10,9 +10,18 @@ of time, instead of emulating it one instruction at a time.
 **No game data is included.** The first time you start it, it asks for your Burnout (USA) disc
 image and builds the game from that image on your own computer.
 
+## What's new in 0.1.1
+
+- The game no longer runs too fast on monitors above 60 Hz (120 Hz, 144 Hz and so on) or with
+  vertical sync forced off. It now keeps the Xbox's own 60 frames per second
+  ([#2](../../issues/2)).
+- Fixed a rare freeze where the picture stopped while the sound kept playing.
+- The first start after updating rebuilds the game from your disc image once. This takes a few
+  minutes.
+
 > ### ⚠️ This is early and incomplete
 >
-> You can play races, but the game isn't finished. Known issues in 0.1.0:
+> You can play races, but the game isn't finished. Known issues in 0.1.1:
 >
 > - After a computer-controlled racer crashes, a crash "scrape" sound sometimes keeps playing on
 >   a loop. It stops at the next crash, and at the end of the race.
@@ -31,7 +40,7 @@ image and builds the game from that image on your own computer.
 
 ## Running it
 
-1. Download `Burnout-Recompilation-v0.1.0-windows-x64.zip` from [Releases](../../releases) and
+1. Download `Burnout-Recompilation-v0.1.1-windows-x64.zip` from [Releases](../../releases) and
    extract it. Keep the whole folder together, because `Burnout.exe` needs the `tools` folder
    beside it. The one-time build runs faster from a local disk than from a network share.
 2. Run `Burnout.exe`. If Windows warns that it is from an unknown publisher, choose

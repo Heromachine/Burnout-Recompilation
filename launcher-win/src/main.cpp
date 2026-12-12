@@ -49,7 +49,7 @@
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
-static const char *kVersion = "0.1.0";
+static const char *kVersion = "0.1.1";
 static const int kGameApi = 1;   // must match BURNOUT_GAME_API in src/main.c
 // Shown on the splash and in About when not empty.
 static const char *kKnownIssue = "";

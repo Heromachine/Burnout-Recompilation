@@ -251,6 +251,7 @@ static volatile LONG g_present_state;   /* 0 = pending, 1 = up, -1 = failed */
  * chained in front of the launcher's procedure. NULL in the standalone exe. */
 static HWND g_host_hwnd;
 static WNDPROC g_host_prev_proc;
+static HWND g_present_child;    /* standalone exe: holds the swap chain; see WM_SIZE */
 
 static LRESULT CALLBACK present_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -272,42 +273,19 @@ static LRESULT CALLBACK present_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return CallWindowProcW(g_host_prev_proc, h, msg, wp, lp);
 
     /* The swap chain is a fixed PRESENT_W x PRESENT_H buffer that DXGI
-     * stretches over the whole client area, so the picture takes whatever
-     * shape the window has. Keep the client area at the guest's aspect
-     * instead. WM_SIZING covers drag-resizing where the driver reports it;
-     * Wine's X11 driver lets the window manager resize without sending it,
-     * so WM_SIZE corrects the shape after the fact as well. */
-    if (msg == WM_SIZING) {
-        RECT *drag = (RECT *)lp;
-        RECT frame = { 0, 0, 0, 0 };
-        LONG fw, fh, cw, ch;
-        AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
-        fw = frame.right - frame.left;
-        fh = frame.bottom - frame.top;
-        cw = drag->right - drag->left - fw;
-        ch = drag->bottom - drag->top - fh;
-        if (wp == WMSZ_TOP || wp == WMSZ_BOTTOM)
-            cw = ch * PRESENT_W / PRESENT_H;
-        else
-            ch = cw * PRESENT_H / PRESENT_W;
-        if (wp == WMSZ_TOP || wp == WMSZ_TOPLEFT || wp == WMSZ_TOPRIGHT)
-            drag->top = drag->bottom - ch - fh;
-        else
-            drag->bottom = drag->top + ch + fh;
-        if (wp == WMSZ_LEFT || wp == WMSZ_TOPLEFT || wp == WMSZ_BOTTOMLEFT)
-            drag->left = drag->right - cw - fw;
-        else
-            drag->right = drag->left + cw + fw;
-        return TRUE;
-    }
-    if (msg == WM_SIZE && wp == SIZE_RESTORED) {
-        LONG cw = LOWORD(lp), ch = HIWORD(lp);
-        LONG want = cw * PRESENT_H / PRESENT_W;
-        if (cw > 0 && ch > 0 && (want - ch > 1 || ch - want > 1)) {
-            RECT wr = { 0, 0, cw, want };
-            AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, FALSE);
-            SetWindowPos(h, NULL, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
-                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+     * stretches over its window, so it lives in a child window kept at the
+     * guest's aspect and centred in the frame; the frame's black background
+     * shows as bars around it. The frame itself takes whatever size it is
+     * given. Resizing the frame to the aspect instead loops forever under a
+     * tiling window manager, which puts the size straight back and flickers. */
+    if (msg == WM_SIZE) {
+        LONG cw = LOWORD(lp), ch = HIWORD(lp), w = cw, hh = ch;
+        if (g_present_child && cw > 0 && ch > 0) {
+            if (cw * PRESENT_H > ch * PRESENT_W)
+                w = ch * PRESENT_W / PRESENT_H;
+            else
+                hh = cw * PRESENT_H / PRESENT_W;
+            MoveWindow(g_present_child, (cw - w) / 2, (ch - hh) / 2, w, hh, TRUE);
         }
         return 0;
     }
@@ -338,6 +316,7 @@ static DWORD WINAPI present_thread(LPVOID unused)
     wc.lpfnWndProc   = present_wndproc;
     wc.hInstance     = GetModuleHandleA(NULL);
     wc.hCursor       = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
     wc.lpszClassName = "BurnoutRecomp";
     if (!RegisterClassA(&wc)) {
         fprintf(stderr, "  [PRESENT] RegisterClass failed (%lu)\n", GetLastError());
@@ -350,7 +329,7 @@ static DWORD WINAPI present_thread(LPVOID unused)
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
 
     hwnd = CreateWindowExA(0, wc.lpszClassName, "Burnout (recompiled)",
-                           WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                           WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top,
                            NULL, NULL, wc.hInstance, NULL);
     if (!hwnd) {
@@ -358,10 +337,30 @@ static DWORD WINAPI present_thread(LPVOID unused)
         InterlockedExchange(&g_present_state, -1);
         return 0;
     }
+    {
+        WNDCLASSA cc;
+        memset(&cc, 0, sizeof(cc));
+        cc.lpfnWndProc   = DefWindowProcA;
+        cc.hInstance     = wc.hInstance;
+        cc.hCursor       = wc.hCursor;
+        cc.lpszClassName = "BurnoutRecompView";
+        RegisterClassA(&cc);
+        g_present_child = CreateWindowExA(0, cc.lpszClassName, NULL,
+                                          WS_CHILD | WS_VISIBLE | WS_DISABLED,
+                                          0, 0, PRESENT_W, PRESENT_H,
+                                          hwnd, NULL, wc.hInstance, NULL);
+    }
+    if (!g_present_child) {
+        fprintf(stderr, "  [PRESENT] child window failed (%lu)\n", GetLastError());
+        InterlockedExchange(&g_present_state, -1);
+        return 0;
+    }
     ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
 
 have_window:
+    if (g_present_child)
+        hwnd = g_present_child;
     d3d = xbox_Direct3DCreate8(0);
     if (!d3d) {
         fprintf(stderr, "  [PRESENT] Direct3DCreate8 returned NULL\n");

@@ -49,6 +49,13 @@ add_compile_definitions(
     # because Breakdown's spin fixes assume the old fail-at-once waits
     # (HeroLab task 7b9e050b).
     XBOXRECOMP_GUEST_KEVENTS=1
+
+    # At most one flip per simulated vblank (FLIP_STALL waits for it, as the
+    # hardware pusher does). Burnout counts game time in frames, so without it
+    # the game ran as fast as the host presented: 2x or more on 120/144 Hz
+    # monitors or with vsync forced off (GitHub issue #2). Needs xboxrecomp
+    # burnout/flip-pace or later; the env var of the same name overrides it.
+    XBOXRECOMP_FLIP_PACE=1
 )
 
 # ── xboxrecomp toolkit ──────────────────────────────────────────

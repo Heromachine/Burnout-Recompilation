@@ -1,10 +1,20 @@
-Burnout Recompilation 0.1.0 for Windows
+Burnout Recompilation 0.1.1 for Windows
 =======================================
 
 A native PC build of Burnout (Xbox, Criterion Games / Acclaim, 2002),
 recompiled from your own copy of the game. No game data is included: the
 first time you start it, it asks for your Burnout (USA) disc image and
 builds the game from it, on your computer.
+
+What's new in 0.1.1
+-------------------
+- The game no longer runs too fast on monitors above 60 Hz (120 Hz,
+  144 Hz and so on) or with vertical sync forced off. It now keeps the
+  Xbox's own 60 frames per second.
+- Fixed a rare freeze where the picture stopped while the sound kept
+  playing.
+- The first start after updating rebuilds the game from your disc
+  image once. This takes a few minutes.
 
 What you need
 -------------
