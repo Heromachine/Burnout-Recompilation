@@ -49,7 +49,7 @@
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
-static const char *kVersion = "0.1.1";
+static const char *kVersion = "0.2.0";
 static const int kGameApi = 1;   // must match BURNOUT_GAME_API in src/main.c
 // Shown on the splash and in About when not empty.
 static const char *kKnownIssue = "";
@@ -211,6 +211,10 @@ static int g_scale = 2;
 static bool g_async = true;
 static std::wstring g_saveDir;
 static bool g_fullscreen;
+static bool g_wide;                   // Widescreen on the game's Mods page: a 16:9 picture
+// The game posts this to the frame when Widescreen changes on its Mods page
+// (wParam 1 = 16:9); burnout_widescreen_changed in the game's main.c.
+static const UINT g_aspectMsg = RegisterWindowMessageW(L"BurnoutRecompAspect");
 static HWND g_frame, g_view;          // the windows, further down
 static void SetFullscreen(bool on);
 
@@ -226,7 +230,7 @@ static void LoadSettings()
     if (g_brightness > 50) g_brightness = 50;
     if (kv.count(L"scale")) g_scale = _wtoi(kv[L"scale"].c_str());
     if (g_scale < 1) g_scale = 1;
-    if (g_scale > 3) g_scale = 3;
+    if (g_scale > 4) g_scale = 4;
     if (kv.count(L"async")) g_async = kv[L"async"] != L"0";
     g_saveDir = kv[L"saves"];
     g_fullscreen = kv[L"fullscreen"] == L"1";
@@ -259,6 +263,77 @@ static int RuntimeBrightness(int slider)
     const double middle = 1.0 / (1.0 + kOriginal / 100.0);
     double exponent = middle * pow(2.0, -slider / 50.0);
     return (int)lround(100.0 * (1.0 / exponent - 1.0));
+}
+
+// RuntimeBrightness backwards: the slider position for a runtime value.
+static int SliderBrightness(int runtime)
+{
+    runtime = runtime < -90 ? -90 : runtime > 100 ? 100 : runtime;   // the runtime's range
+    double exponent = 1.0 / (1.0 + runtime / 100.0);
+    double slider = -50.0 * log2(exponent * (1.0 + kOriginal / 100.0));
+    return (int)lround(fmin(50.0, fmax(-50.0, slider)));
+}
+
+// ── The game's Mods page ──
+// Options, then Mods, on the title screen or in the pause menu. It keeps its
+// settings in mods.ini in the saved games folder, one KEY=value line each, and
+// the runtime reads that file once, as the game starts; a line there outranks
+// the environment set below. Brightness and Resolution are on that page and
+// under Options here, one setting each: whichever page changed it last wins.
+// The launcher takes the game's values when it starts and when the saves
+// folder changes, and writes its own when they change here, leaving the rest
+// of the file alone. As Breakdown's launcher does.
+static std::wstring ModsPath() { return Join(SaveDir(), L"mods.ini"); }
+
+static void LoadMods()
+{
+    auto kv = ReadKeyValues(ModsPath());
+    auto b = kv.find(L"BRIGHTNESS");
+    if (b != kv.end() && !b->second.empty()) {
+        int runtime = _wtoi(b->second.c_str());
+        if (RuntimeBrightness(g_brightness) != runtime) g_brightness = SliderBrightness(runtime);
+    }
+    auto r = kv.find(L"RESOLUTION");
+    if (r != kv.end() && !r->second.empty()) {
+        int v = _wtoi(r->second.c_str());
+        g_scale = v < 1 ? 1 : v > 4 ? 4 : v;
+    }
+    // Widescreen is the game's page only; it decides the window's shape, which
+    // has to match the game's swap chain (read once, as the game starts).
+    auto ws = kv.find(L"WIDESCREEN");
+    g_wide = ws != kv.end() && _wtoi(ws->second.c_str()) != 0;
+}
+
+// Sets KEY=value lines in mods.ini where they are, adds the missing ones at
+// the end, and keeps every other line as it was.
+static void WriteMods(const std::vector<std::pair<const char *, int>> &values)
+{
+    std::wstring path = ModsPath();
+    std::string text = Utf8(ReadSmallFile(path)), out;
+    std::vector<bool> done(values.size());
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t nl = text.find('\n', pos);
+        std::string line = text.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+        pos = nl == std::string::npos ? text.size() : nl + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        for (size_t i = 0; i < values.size(); i++) {
+            std::string key = std::string(values[i].first) + "=";
+            if (line.compare(0, key.size(), key) == 0) {
+                line = key + std::to_string(values[i].second);
+                done[i] = true;
+            }
+        }
+        out += line + "\r\n";
+    }
+    for (size_t i = 0; i < values.size(); i++)
+        if (!done[i]) out += std::string(values[i].first) + "=" + std::to_string(values[i].second) + "\r\n";
+    CreateDirectoryW(SaveDir().c_str(), nullptr);   // the default exists only after a first game
+    FILE *f = _wfopen(path.c_str(), L"wb");
+    if (!f) { Log("cannot write %s", Utf8(path).c_str()); return; }
+    fwrite(out.data(), 1, out.size(), f);
+    fclose(f);
 }
 
 // Leaves a variable alone if it was set before the launcher started, so a
@@ -871,6 +946,7 @@ static void ChooseSaveFolder(HWND owner)
     wchar_t path[MAX_PATH * 4];
     if (SHGetPathFromIDListW(id, path)) {
         g_saveDir = FullPath(path);
+        LoadMods();   // that folder's own mods.ini, if it has one
         SaveSettings();
         Log("save folder chosen: %s", Utf8(g_saveDir).c_str());
     }
@@ -905,8 +981,10 @@ static void DrawOptions(HWND hwnd)
     ImGui::TextColored(Text, "Brightness");
     ImGui::SetCursorPosX(x);
     ImGui::SetNextItemWidth(w);
-    if (ImGui::SliderInt("##brightness", &g_brightness, -50, 50, g_brightness == 0 ? "Original" : "%+d"))
+    if (ImGui::SliderInt("##brightness", &g_brightness, -50, 50, g_brightness == 0 ? "Original" : "%+d")) {
         SaveSettings();
+        WriteMods({ { "BRIGHTNESS", RuntimeBrightness(g_brightness) } });   // see LoadMods
+    }
     ImGui::SetCursorPosX(x);
     ImGui::PushTextWrapPos(x + w);
     ImGui::TextColored(Dim, "Original, in the middle, is the game's own picture. Move left for a "
@@ -919,14 +997,25 @@ static void DrawOptions(HWND hwnd)
     ImGui::SetCursorPosX(x);
     {
         static const char *names[] = { "1x  (640 x 480, the Xbox's own)", "2x  (1280 x 960)",
-                                       "3x  (1920 x 1440)" };
+                                       "3x  (1920 x 1440)", "4x  (2560 x 1920)" };
         ImGui::SetNextItemWidth(w);
         int i = g_scale - 1;
-        if (ImGui::Combo("##scale", &i, names, 3)) { g_scale = i + 1; SaveSettings(); }
+        if (ImGui::Combo("##scale", &i, names, 4)) {
+            g_scale = i + 1;
+            SaveSettings();
+            WriteMods({ { "RESOLUTION", g_scale } });   // see LoadMods
+        }
     }
     ImGui::SetCursorPosX(x);
     ImGui::PushTextWrapPos(x + w);
     ImGui::TextColored(Dim, "Higher is sharper and needs a faster graphics card. 2x is the default.");
+    ImGui::PopTextWrapPos();
+
+    Gap(18);
+    ImGui::SetCursorPosX(x);
+    ImGui::PushTextWrapPos(x + w);
+    ImGui::TextColored(Dim, "The game has these too, with more, on its own Mods page: Options, then Mods, "
+                            "on the title screen or in the pause menu. Both places change the same settings.");
     ImGui::PopTextWrapPos();
 
     Gap(26);
@@ -962,7 +1051,7 @@ static void DrawOptions(HWND hwnd)
     if (ImGui::Button("Open folder")) OpenFolder(SaveDir());
     if (!g_saveDir.empty()) {
         ImGui::SameLine();
-        if (ImGui::Button("Use default")) { g_saveDir.clear(); SaveSettings(); }
+        if (ImGui::Button("Use default")) { g_saveDir.clear(); LoadMods(); SaveSettings(); }
     }
     ImGui::SetCursorPosX(x);
     ImGui::PushTextWrapPos(x + w);
@@ -1166,10 +1255,11 @@ static bool CreateDevice(HWND hwnd)
 
 // Two windows. The frame is the top-level window the user sees, moves and
 // makes full screen; it is black. The view is a child of it, kept at the
-// game's 4:3 and centred, and is what the menu and then the game draw into.
-// The game's swap chain is a fixed 640x480 that DXGI stretches over its
-// window, so drawing into the frame itself would squash the picture on any
-// screen that is not 4:3; the bars come from the frame showing round it.
+// game's 4:3 (16:9 with Widescreen) and centred, and is what the menu and then
+// the game draw into. The game's swap chain is a fixed size that DXGI
+// stretches over its window, so drawing into the frame itself would squash
+// the picture on any screen of another shape; the bars come from the frame
+// showing round it.
 static WINDOWPLACEMENT g_windowed = { sizeof(WINDOWPLACEMENT) };
 
 static void LayoutView()
@@ -1178,9 +1268,44 @@ static void LayoutView()
     GetClientRect(g_frame, &c);
     int fw = c.right, fh = c.bottom;
     if (!g_view || fw <= 0 || fh <= 0) return;
-    int w = fw, h = fw * 3 / 4;
-    if (h > fh) { h = fh; w = fh * 4 / 3; }
+    int aw = g_wide ? 16 : 4, ah = g_wide ? 9 : 3;
+    int w = fw, h = fw * ah / aw;
+    if (h > fh) { h = fh; w = fh * aw / ah; }
     SetWindowPos(g_view, nullptr, (fw - w) / 2, (fh - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+// Widescreen switched in the game: a window that is neither full screen nor
+// maximised takes the new shape at the height it has, kept within its
+// monitor's work area; then the view is laid out again (bars otherwise).
+// A full-screen window takes it when it leaves full screen.
+static bool g_fitPending;
+static void FitFrame()
+{
+    LONG_PTR style = GetWindowLongPtrW(g_frame, GWL_STYLE);
+    RECT c, w;
+    MONITORINFO mi = { sizeof mi };
+    g_fitPending = !(style & WS_OVERLAPPEDWINDOW);
+    if (g_fitPending || IsZoomed(g_frame) || IsIconic(g_frame)) return;
+    GetClientRect(g_frame, &c);
+    GetWindowRect(g_frame, &w);
+    GetMonitorInfoW(MonitorFromWindow(g_frame, MONITOR_DEFAULTTONEAREST), &mi);
+    int aw = g_wide ? 16 : 4, ah = g_wide ? 9 : 3;
+    int ch = c.bottom, cw = ch * aw / ah;
+    RECT r = { 0, 0, cw, ch };
+    AdjustWindowRect(&r, (DWORD)style, FALSE);
+    int ww = r.right - r.left, wh = r.bottom - r.top;
+    int maxw = mi.rcWork.right - mi.rcWork.left;
+    if (ww > maxw) {   // too wide: the same shape, narrower and lower
+        int extra = ww - cw;
+        cw = maxw - extra;
+        ch = cw * ah / aw;
+        ww = maxw;
+        wh = ch + (wh - c.bottom);
+    }
+    int x = w.left;
+    if (x + ww > mi.rcWork.right) x = mi.rcWork.right - ww;
+    if (x < mi.rcWork.left) x = mi.rcWork.left;
+    SetWindowPos(g_frame, nullptr, x, w.top, ww, wh, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 // Borderless full screen on whichever monitor the window is on: no display
@@ -1203,6 +1328,7 @@ static void SetFullscreen(bool on)
         SetWindowPlacement(g_frame, &g_windowed);
         SetWindowPos(g_frame, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
                                                   SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        if (g_fitPending) FitFrame();
     }
     LayoutView();
     SetFocus(g_view);
@@ -1210,6 +1336,13 @@ static void SetFullscreen(bool on)
 
 static LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+    if (g_aspectMsg && msg == g_aspectMsg) {
+        g_wide = wp != 0;
+        Log(g_wide ? "Widescreen on: the window is 16:9" : "Widescreen off: the window is 4:3");
+        FitFrame();
+        LayoutView();
+        return 0;
+    }
     switch (msg) {
     case WM_SIZE:
         LayoutView();
@@ -1339,6 +1472,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     Log("Burnout launcher %s; tools %s; data %s", kVersion, Utf8(g_paths.tools).c_str(),
         Utf8(g_paths.data).c_str());
     LoadSettings();
+    LoadMods();   // the game's own Mods page may have changed brightness or resolution
 
     // Order matters: prepare the game, if it is built, before any Direct3D.
     bool haveIso = !g_isoPath.empty() && ValidateIso(g_isoPath).empty();
@@ -1368,16 +1502,19 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     wc.lpszClassName = L"BurnoutLauncher";
     RegisterClassExW(&wc);
 
-    // 4:3, the game's own shape, so there are no bars in a window. Sized to
-    // the primary monitor's DPI and kept within its work area.
+    // 4:3, the game's own shape (16:9 with Widescreen), so there are no bars
+    // in a window. Sized to the primary monitor's DPI and kept within its work
+    // area.
     HDC screen = GetDC(nullptr);
     float scale = GetDeviceCaps(screen, LOGPIXELSX) / 96.f;
     ReleaseDC(nullptr, screen);
     RECT work;
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    int ch = (int)(720 * scale), cw = ch * 4 / 3;
+    int aw = g_wide ? 16 : 4, ah = g_wide ? 9 : 3;
+    int ch = (int)(720 * scale), cw = ch * aw / ah;
     int maxH = (work.bottom - work.top) * 9 / 10;
-    if (ch > maxH) { ch = maxH; cw = ch * 4 / 3; }
+    if (ch > maxH) { ch = maxH; cw = ch * aw / ah; }
+    if (cw > (work.right - work.left) * 9 / 10) { cw = (work.right - work.left) * 9 / 10; ch = cw * ah / aw; }
     RECT r = { 0, 0, cw, ch };
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
     g_frame = CreateWindowExW(0, fc.lpszClassName, L"Burnout Recompilation", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,

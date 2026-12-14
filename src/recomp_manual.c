@@ -20,6 +20,7 @@
 
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 /* The host controller layer (xboxrecomp src/input) behind the XInput
  * overrides below. Included before recomp_funcs.h: it pulls in windows.h, and
  * the register-alias macros that header defines (eax, esp, ...) must not be in
@@ -30,6 +31,19 @@
  * gated behind this define, as in every generated chunk. */
 #define RECOMP_GENERATED_CODE
 #include "recomp/gen/recomp_funcs.h"
+
+/* ── Burnout's cameras ─────────────────────────────────────── */
+
+/* Every camera stores its frustum through sub_000197FD(view, pair): defined
+ * here, so Widescreen, Field of view and Boost view reshape the pair before it
+ * is stored, as the original stores it (src/camera.c). Registered in
+ * recomp_lookup_manual, as the game's calls to it go through that lookup. */
+void burnout_camera_frustum(void);
+
+void sub_000197FD(void)
+{
+    burnout_camera_frustum();
+}
 
 /* ── ICALL trace ring buffer ───────────────────────────────── */
 
@@ -182,7 +196,10 @@ void sub_00176738(void)
     esp += 4 + 8;
 }
 
-/* DWORD XInputGetState(HANDLE, PXINPUT_STATE) -- ret 8 */
+/* DWORD XInputGetState(HANDLE, PXINPUT_STATE) -- ret 8
+ * Port 0 gets the keyboard too (src/keyboard.c). */
+extern void burnout_keys_apply(XBOX_INPUT_STATE *state);
+
 void sub_00176915(void)
 {
     uint32_t handle = MEM32(esp + 4), p = MEM32(esp + 8), i;
@@ -194,6 +211,8 @@ void sub_00176915(void)
     } else if (xbox_InputGetState((DWORD)port, &state) != 0) {
         eax = BO_ERROR_DEVICE_NOT_CONNECTED;
     } else {
+        if (port == 0)
+            burnout_keys_apply(&state);
         MEM32(p) = state.dwPacketNumber;
         MEM16(p + 4) = state.Gamepad.wButtons;
         for (i = 0; i < 8; i++)
@@ -273,8 +292,44 @@ void sub_00176984(void)
  *       g_eax = result;
  *   }
  */
+/* ── First-seen indirect calls (XBOXRECOMP_ICALL_FIRST=1) ─────
+ *
+ * Logs every indirect-call target the first time it runs, with the time since
+ * the first indirect call and the caller's return VA. Open a screen with a pad
+ * script (XBOXRECOMP_INPUT_TRACE=1 puts the presses in the same log) and the
+ * targets that first appear after the press are that screen's own handlers.
+ * Breakdown found its title Options state this way. Every target below
+ * 0x00400000 gets one bit, so it costs a test-and-set per call when on. */
+static void icall_first_note(uint32_t va)
+{
+    static volatile LONG bits[0x00400000u / 32u];
+    static int on = -1;
+    static LARGE_INTEGER t0, freq;
+    LARGE_INTEGER now;
+    if (on < 0) {
+        const char *e = getenv("XBOXRECOMP_ICALL_FIRST");
+        on = e && *e == '1';
+        QueryPerformanceFrequency(&freq);
+        QueryPerformanceCounter(&t0);
+        if (on)
+            fprintf(stderr, "[ICALLFIRST] on\n");
+    }
+    if (!on || va >= 0x00400000u || InterlockedBitTestAndSet(&bits[va >> 5], (LONG)(va & 31u)))
+        return;
+    QueryPerformanceCounter(&now);
+    fprintf(stderr, "[ICALLFIRST] %.3f %08X from %08X\n",
+            (double)(now.QuadPart - t0.QuadPart) / (double)freq.QuadPart, va, MEM32(g_esp));
+}
+
+recomp_func_t burnout_frontend_lookup(uint32_t va);   /* src/frontend.c */
+
 recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
 {
+    recomp_func_t fe;
+    icall_first_note(xbox_va);
+    fe = burnout_frontend_lookup(xbox_va);
+    if (fe)
+        return fe;
     /*
      * TODO: Add your overrides here. Examples:
      *
@@ -291,6 +346,7 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
     if (xbox_va == 0x00176738) return sub_00176738;   /* XInputGetCapabilities */
     if (xbox_va == 0x00176915) return sub_00176915;   /* XInputGetState */
     if (xbox_va == 0x00176984) return sub_00176984;   /* XInputSetState */
+    if (xbox_va == 0x000197FD) return sub_000197FD;   /* a camera's frustum (src/camera.c) */
 
     (void)xbox_va;
     return (recomp_func_t)0;

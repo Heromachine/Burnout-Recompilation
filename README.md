@@ -1,6 +1,6 @@
 # Burnout Recompilation
 
-**Version 0.1.1**: an early, incomplete release, for Windows only.
+**Version 0.2.0**: an early, incomplete release, for Windows only.
 
 A launcher that turns **your own copy** of the original Xbox game *Burnout* (Criterion Games /
 Acclaim, 2002) into a native Windows build. It uses a fork of
@@ -10,18 +10,25 @@ of time, instead of emulating it one instruction at a time.
 **No game data is included.** The first time you start it, it asks for your Burnout (USA) disc
 image and builds the game from that image on your own computer.
 
-## What's new in 0.1.1
+## What's new in 0.2.0
 
-- The game no longer runs too fast on monitors above 60 Hz (120 Hz, 144 Hz and so on) or with
-  vertical sync forced off. It now keeps the Xbox's own 60 frames per second
-  ([#2](../../issues/2)).
-- Fixed a rare freeze where the picture stopped while the sound kept playing.
+- **A Mods page in the game**: Options, then Mods, on the title screen or in the pause menu.
+  Every change applies at once, even in the middle of a race. See [Mods](#mods).
+- **Widescreen**: the cameras see more of the road at the sides, for a 16:9 screen. The HUD and
+  menus can keep their 4:3 shape or stretch.
+- **Field of view**, and **Boost view**: how far the view widens when you boost.
+- **Resolution up to 4x**, changed while you play.
+- **Keyboard and mouse**: play with the keys and mouse buttons you choose, and steer with the
+  mouse if you like. See [Playing on the keyboard](#playing-on-the-keyboard).
 - The first start after updating rebuilds the game from your disc image once. This takes a few
   minutes.
 
+In 0.1.1: the game no longer runs too fast on monitors above 60 Hz ([#2](../../issues/2)), and a
+rare freeze (picture stopped, sound still playing) was fixed.
+
 > ### ⚠️ This is early and incomplete
 >
-> You can play races, but the game isn't finished. Known issues in 0.1.1:
+> You can play races, but the game isn't finished. Known issues in 0.2.0:
 >
 > - After a computer-controlled racer crashes, a crash "scrape" sound sometimes keeps playing on
 >   a loop. It stops at the next crash, and at the end of the race.
@@ -36,11 +43,11 @@ image and builds the game from that image on your own computer.
 - A graphics card with Direct3D 11
 - Your own Burnout (USA) Xbox disc image (`.iso`)
 - About 6 GB of free disk space for the one-time build
-- An Xbox-style controller (recommended)
+- An Xbox-style controller (recommended), or a keyboard and mouse
 
 ## Running it
 
-1. Download `Burnout-Recompilation-v0.1.1-windows-x64.zip` from [Releases](../../releases) and
+1. Download `Burnout-Recompilation-v0.2.0-windows-x64.zip` from [Releases](../../releases) and
    extract it. Keep the whole folder together, because `Burnout.exe` needs the `tools` folder
    beside it. The one-time build runs faster from a local disk than from a network share.
 2. Run `Burnout.exe`. If Windows warns that it is from an unknown publisher, choose
@@ -59,13 +66,62 @@ image and builds the game from that image on your own computer.
 - **Run the graphics chip on its own thread**: on by default, and much faster. Turn it off only
   if the game hangs or draws wrongly.
 - **Full screen**: fills the screen, with black bars on a widescreen monitor so the 4:3 picture
-  keeps its shape. F11 or Alt+Enter switches between full screen and a window at any time,
-  including in game.
+  keeps its shape (Widescreen, on the Mods page, fills a 16:9 screen). F11 or Alt+Enter
+  switches between full screen and a window at any time, including in game.
 - **Saved games folder**: where your saves are kept. Choosing a new folder doesn't move saves
   already made.
 
 The menus work with mouse, keyboard or controller (D-pad or left stick to move, A to choose,
 B to go back). On a laptop with two graphics chips, the launcher asks Windows for the faster one.
+
+### Mods
+
+In the game: Options, then Mods, on the title screen or in the pause menu. Every change applies
+at once and is kept for next time.
+
+- **Display**: Resolution (1x to 4x), Widescreen (more of the road at the sides, for a 16:9
+  screen), HUD (with Widescreen: the original 4:3 shape, or stretched to fit), Brightness,
+  Generated mipmaps and Anisotropic filter (smoother and sharper textures).
+- **Camera**: Field of view (wider or narrower than the game's own) and Boost view (how far
+  boosting widens the view; 100% is the original).
+- **Effects**: the haze over the road ahead: how thick, how far, how light.
+- **Keys** and **More controls**: see below.
+- **Restore Defaults** puts every mod back.
+
+### Playing on the keyboard
+
+A controller is recommended, but the keyboard works too, and alongside a controller.
+
+| Action | Default keys |
+|---|---|
+| Accelerate | W or Up arrow |
+| Brake / reverse | S or Down arrow |
+| Steer | A and D, or the Left and Right arrows |
+| Boost | Space or Left Shift |
+| Look back | R (hold it) |
+| Change camera | C |
+| Horn | H |
+| Gear up / down | E / Q (with the manual gearbox) |
+| Pause | Esc |
+
+In the game's menus, the arrow keys or W A S D move, Enter or Space chooses, and Esc or
+Backspace goes back. On an AZERTY keyboard the default letters follow where the keys sit, so
+Accelerate is Z, Steer left Q and Gear down A.
+
+To change a driving key, go to Options, Mods, then **Keys** (or **More controls**). Choose a row,
+press Enter, then press the new key. Left and Right pick a row's first or second key. While it
+waits, Delete clears the key and Esc leaves it as it was. A key already used by another row
+moves to the new one.
+
+**The mouse**: a row takes a mouse button (left, right, middle and the two side buttons) or a
+turn of the wheel the same way it takes a key. A turn of the wheel is a short press, good for
+Change camera, the gears or the horn.
+
+**Mouse steering** (More controls; off at first): moving the mouse left and right turns the
+wheel, and it stays turned until you move the mouse back, like holding a steering wheel. Mouse
+sensitivity sets how far it turns. In a race the pointer is hidden and kept in the window; menus
+and the pause menu give it back. A steering key steers while you hold it and puts the wheel back
+in the middle.
 
 ### Where things are kept
 
@@ -74,7 +130,7 @@ B to go back). On a laptop with two graphics chips, the launcher asks Windows fo
     settings.ini   the disc image you chose, and your Options
     work\          the extracted game and the build (delete it to rebuild)
     logs\          launcher, build and game logs; include the newest with any bug report
-    saves\         saved games, unless you choose another folder
+    saves\         saved games and mods.ini (the Mods page), unless you choose another folder
 ```
 
 ## Building from source
@@ -90,8 +146,9 @@ The release is assembled on Linux and cross-compiled for Windows with Zig.
   extracts the ISO, recompiles the XBE with xboxrecomp (`tools/regenerate.py`, which uses the
   seed lists in `config/`), applies `tools/apply_spin_fixes.py`, and compiles
   `burnout_game.dll`. On Linux, `regenerate.sh` is the wrapper.
-- `src/` holds the host entry point, plus manual overrides that replace the generated code for
-  specific functions.
+- `src/` holds the host entry point, the Mods page (`frontend.c`), widescreen and field of view
+  (`camera.c`), the keyboard and mouse (`keyboard.c`), plus manual overrides that replace the
+  generated code for specific functions.
 - `config/source-manifest.json` records the xboxrecomp commit this release is pinned to.
   The release zip also includes that toolkit's source, under `tools/toolkit`.
 

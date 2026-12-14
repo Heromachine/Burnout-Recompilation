@@ -92,6 +92,9 @@ file(GLOB RECOMP_GEN_SOURCES CONFIGURE_DEPENDS "src/recomp/gen/*.c")
 set(GAME_SOURCES
     src/main.c
     src/recomp_manual.c
+    src/frontend.c          # the front end's menus: the Mods row (in-game Mods page)
+    src/camera.c            # the cameras: Widescreen, Field of view, Boost view
+    src/keyboard.c          # the keyboard: driving keys chosen on the Mods page
     # Add game-specific sources here, e.g.:
     # src/asset_loader.c
     # src/custom_renderer.c

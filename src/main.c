@@ -60,6 +60,7 @@
 #include "apu_mmio_hook.h"
 #include "ac97_mmio_hook.h"
 #include "recomp_icall_feedback.h"
+#include "d3d8_mods.h"
 
 /*
  * If xboxrecomp.h is not an umbrella header in your setup, include
@@ -242,6 +243,14 @@ extern void pgraph_d3d11_init(void);
 #define PRESENT_W 640
 #define PRESENT_H 480
 
+/* The window's picture: 4:3, or 16:9 with Widescreen (Mods, Display), where
+ * the engine's swap chain is that much wider; the guest's frame stays 640x480
+ * either way (see the Widescreen note in game_run). */
+static LONG present_width(void)
+{
+    return d3d8_mods_widescreen() ? PRESENT_H * 16 / 9 : PRESENT_W;
+}
+
 static volatile LONG g_present_state;   /* 0 = pending, 1 = up, -1 = failed */
 
 /* Set when this runs as burnout_game.dll inside the Windows launcher: the
@@ -253,8 +262,34 @@ static HWND g_host_hwnd;
 static WNDPROC g_host_prev_proc;
 static HWND g_present_child;    /* standalone exe: holds the swap chain; see WM_SIZE */
 
+/* Widescreen switched on the Mods page (frontend.c). The cameras take the
+ * new shape in src/camera.c and the engine's swap chain follows by itself
+ * (d3d8_mods_set_live_widescreen); here the window takes the new shape, on
+ * its own thread. Hosted, the launcher's frame does that on the message it
+ * registers under the same name; standalone, present_wndproc on
+ * PRESENT_ASPECT. */
+#define PRESENT_ASPECT (WM_APP + 0x51)
+
+void burnout_widescreen_changed(int wide)
+{
+    if (g_host_hwnd) {
+        UINT msg = RegisterWindowMessageW(L"BurnoutRecompAspect");
+        HWND frame = GetParent(g_host_hwnd);
+        if (msg && frame)
+            PostMessageW(frame, msg, (WPARAM)(wide != 0), 0);
+    } else if (g_present_child) {
+        PostMessageA(GetParent(g_present_child), PRESENT_ASPECT, (WPARAM)(wide != 0), 0);
+    }
+}
+
+/* The mouse for the keyboard and mouse controls (src/keyboard.c): raw input,
+ * and the cursor taken while the mouse steers. 1: handled, *result the answer. */
+extern int burnout_mouse_message(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT *result);
+
 static LRESULT CALLBACK present_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
+    LRESULT handled;
+
     /* Close the window, end the process. The title owns process lifetime and
      * there is no teardown path a window close could safely run -- guest
      * threads are mid-frame on simulated stacks and nothing can unwind them --
@@ -267,10 +302,32 @@ static LRESULT CALLBACK present_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         ExitProcess(0);
     }
 
+    if (burnout_mouse_message(h, msg, wp, lp, &handled))
+        return handled;
+
     /* Hosted, the launcher keeps the window at 4:3 itself (a child centred in
      * a black frame), so everything else is the launcher's to handle. */
     if (g_host_prev_proc)
         return CallWindowProcW(g_host_prev_proc, h, msg, wp, lp);
+
+    /* Widescreen switched: an ordinary window takes the new shape at the
+     * height it has; full screen or maximised, it keeps its size and the
+     * child is laid out again, with bars. Once, here, never on WM_SIZE (see
+     * below). */
+    if (msg == PRESENT_ASPECT) {
+        RECT c;
+        LONG style = GetWindowLongA(h, GWL_STYLE);
+        GetClientRect(h, &c);
+        if ((style & WS_CAPTION) == WS_CAPTION && !IsZoomed(h) && !IsIconic(h) && c.bottom > 0) {
+            RECT r = { 0, 0, c.bottom * present_width() / PRESENT_H, c.bottom };
+            AdjustWindowRect(&r, (DWORD)style, FALSE);
+            SetWindowPos(h, NULL, 0, 0, r.right - r.left, r.bottom - r.top,
+                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            GetClientRect(h, &c);
+        }
+        SendMessageA(h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(c.right, c.bottom));
+        return 0;
+    }
 
     /* The swap chain is a fixed PRESENT_W x PRESENT_H buffer that DXGI
      * stretches over its window, so it lives in a child window kept at the
@@ -281,10 +338,10 @@ static LRESULT CALLBACK present_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == WM_SIZE) {
         LONG cw = LOWORD(lp), ch = HIWORD(lp), w = cw, hh = ch;
         if (g_present_child && cw > 0 && ch > 0) {
-            if (cw * PRESENT_H > ch * PRESENT_W)
-                w = ch * PRESENT_W / PRESENT_H;
+            if (cw * PRESENT_H > ch * present_width())
+                w = ch * present_width() / PRESENT_H;
             else
-                hh = cw * PRESENT_H / PRESENT_W;
+                hh = cw * PRESENT_H / present_width();
             MoveWindow(g_present_child, (cw - w) / 2, (ch - hh) / 2, w, hh, TRUE);
         }
         return 0;
@@ -325,7 +382,7 @@ static DWORD WINAPI present_thread(LPVOID unused)
     }
 
     /* Size the frame so the CLIENT area is exactly the guest's framebuffer. */
-    r.left = 0; r.top = 0; r.right = PRESENT_W; r.bottom = PRESENT_H;
+    r.left = 0; r.top = 0; r.right = present_width(); r.bottom = PRESENT_H;
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
 
     hwnd = CreateWindowExA(0, wc.lpszClassName, "Burnout (recompiled)",
@@ -347,7 +404,7 @@ static DWORD WINAPI present_thread(LPVOID unused)
         RegisterClassA(&cc);
         g_present_child = CreateWindowExA(0, cc.lpszClassName, NULL,
                                           WS_CHILD | WS_VISIBLE | WS_DISABLED,
-                                          0, 0, PRESENT_W, PRESENT_H,
+                                          0, 0, present_width(), PRESENT_H,
                                           hwnd, NULL, wc.hInstance, NULL);
     }
     if (!g_present_child) {
@@ -850,6 +907,27 @@ static void game_run(void)
      * Find ACTIVE_HEAP_VA by searching the disassembly for __heap_init
      * or by looking for the CRT's __active_heap global in the data section.
      */
+
+    /* The Mods row in the front end's menus takes its guest memory now,
+     * before any of the title's threads can use the guest heap. */
+    {
+        extern void burnout_frontend_init(void);
+        burnout_frontend_init();
+    }
+
+    /* Widescreen (Mods, Display): every camera shows more at the sides at the
+     * same height (src/camera.c), drawn squeezed into the 640x480 frame, and
+     * the engine's wide swap chain stretches every frame back out. With HUD at
+     * 4:3 the engine keeps the flat 2D (HUD, menus) at its own shape in the
+     * middle (d3d8_mods_squeeze_2d). Burnout itself stays in its 4:3 mode: its
+     * own widescreen (the Xbox's TV setting) widened the race but cut the front
+     * end's height. All of it switches while the game runs: the engine reads
+     * the row live, and frontend.c reshapes the cameras and the window.
+     * Resolution is live too: the engine makes each surface again at the new
+     * scale as it is next drawn into, and the swap chain with them. */
+    d3d8_mods_set_anamorphic(1);
+    d3d8_mods_set_live_widescreen(1);
+    d3d8_mods_set_live_resolution(1);
 
     printf("\n=== Initialization complete ===\n");
     printf("Entry point: 0x%08X\n", BURNOUT_ENTRY_POINT);
